@@ -31,13 +31,14 @@ The C/C++ content (the bulk of every `.i` file) ends up incorrectly indented or 
 
 Before passing the file to `clang-format`, each `%`-prefixed line is swapped for a `#pragma` placeholder:
 
-| Original         | Placeholder             |
-| ---------------- | ----------------------- |
-| `%module my_lib` | `#pragma SWIG_3F9A12_0` |
-| `%{`             | `#pragma SWIG_3F9A12_1` |
-| `%}`             | `#pragma SWIG_3F9A12_2` |
+| Original             | Placeholder                                    |
+| -------------------- | ---------------------------------------------- |
+| `%module my_lib`     | `#pragma SWIG_3F9A12_0`                        |
+| `%{`                 | `#pragma SWIG_3F9A12_1`                        |
+| `%}`                 | `#pragma SWIG_3F9A12_2`                        |
+| `%typemap(in) int {` | `#pragma SWIG_3F9A12_3`, then a `{` line below |
 
-`#pragma` lines are preserved verbatim by clang-format and have no effect on brace depth or scope, so all surrounding C/C++ is formatted correctly. Afterwards the placeholders are replaced back with the original `%` lines.
+`#pragma` lines are preserved verbatim by clang-format and have no effect on brace depth or scope, so all surrounding C/C++ is formatted correctly. A directive that ends by opening a block (`%typemap(...) {`, `%extend Foo {`, ...) also gets a dummy `{` line after its placeholder, so clang-format sees a balanced block and indents its body. Afterwards the placeholders (and dummy braces) are replaced back with the original `%` lines.
 
 Your `.clang-format` config is fully respected: `clang-format-swig` is a thin wrapper, not a reimplementation. It is written in Go and compiles to a single static binary, so it can ship through any package registry without requiring a runtime or build toolchain on the target system.
 

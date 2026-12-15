@@ -18,7 +18,9 @@ var version = "dev"
 
 // Matches the placeholder lines we inject, allowing clang-format to add leading
 // indentation without breaking the round-trip back to the original directive.
-var placeholderRe = regexp.MustCompile(`[ \t]*#pragma SWIG_([0-9A-F]+)_(\d+)`)
+// The optional group captures the dummy brace line that follows the placeholder
+// of a block-opening directive (see opensBlock).
+var placeholderRe = regexp.MustCompile(`[ \t]*#pragma SWIG_([0-9A-F]+)_(\d+)(\n[ \t]*\{)?`)
 
 const usage = `Usage: clang-format-swig [OPTIONS] FILE...
 
@@ -39,8 +41,19 @@ func makeTag() string {
 	return strings.ToUpper(hex.EncodeToString(b[:]))
 }
 
+// opensBlock reports whether a directive line ends with a C brace that opens a
+// block closed later by a plain "}" line, such as "%typemap(in) int {" or
+// "%extend Foo {". The "%{" literal-code delimiter does not count: its content
+// is top-level code.
+func opensBlock(directive string) bool {
+	trimmed := strings.TrimRight(directive, " \t")
+	return strings.HasSuffix(trimmed, "{") && !strings.HasSuffix(trimmed, "%{")
+}
+
 // injectPlaceholders replaces every %-directive line with a #pragma placeholder
 // that clang-format preserves verbatim and that has no effect on brace depth.
+// A directive that opens a block also gets a dummy "{" line after its
+// placeholder, so clang-format sees a balanced block and indents its body.
 func injectPlaceholders(content, tag string) (string, []string) {
 	lines := strings.Split(content, "\n")
 	var directives []string
@@ -48,6 +61,9 @@ func injectPlaceholders(content, tag string) (string, []string) {
 	for i, line := range lines {
 		if strings.HasPrefix(strings.TrimLeft(line, " \t"), "%") {
 			lines[i] = fmt.Sprintf("#pragma SWIG_%s_%d", tag, len(directives))
+			if opensBlock(line) {
+				lines[i] += "\n{"
+			}
 			directives = append(directives, line)
 		}
 	}
@@ -65,7 +81,16 @@ func restorePlaceholders(content, tag string, directives []string) string {
 		if err != nil || idx >= len(directives) {
 			return match
 		}
-		return directives[idx]
+		directive := directives[idx]
+		if opensBlock(directive) {
+			// The directive already ends with its own "{": drop the dummy one.
+			// Anything clang-format put after the dummy brace on the same line
+			// stays, appended to the directive.
+			return directive
+		}
+		// A "{" line following a placeholder we did not pad is real code
+		// (e.g. Allman-style braces after a directive): keep it.
+		return directive + sub[3]
 	})
 }
 

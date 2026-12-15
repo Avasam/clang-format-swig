@@ -84,6 +84,81 @@ func TestRestorePlaceholdersRoundTrip(t *testing.T) {
 	}
 }
 
+func TestOpensBlock(t *testing.T) {
+	for directive, want := range map[string]bool{
+		"%typemap(in) int {":           true,
+		"%extend Foo {  ":              true,
+		"    %typemap(out) int {":      true,
+		"%{":                           false,
+		"%inline %{":                   false,
+		"%typemap(in) int %{":          false,
+		"%typemap(in) int { $1 = 0; }": false,
+		"%typemap(in) int":             false,
+		"%module mylib":                false,
+	} {
+		if got := opensBlock(directive); got != want {
+			t.Errorf("opensBlock(%q) = %v, want %v", directive, got, want)
+		}
+	}
+}
+
+func TestInjectPlaceholdersAddsDummyBrace(t *testing.T) {
+	in := strings.Join([]string{
+		"%typemap(in) int {",
+		"$1 = 0;",
+		"}",
+		"%inline %{",
+		"int x;",
+		"%}",
+	}, "\n")
+
+	out, _ := injectPlaceholders(in, "TAG01")
+	want := strings.Join([]string{
+		"#pragma SWIG_TAG01_0",
+		"{",
+		"$1 = 0;",
+		"}",
+		"#pragma SWIG_TAG01_1",
+		"int x;",
+		"#pragma SWIG_TAG01_2",
+	}, "\n")
+	if out != want {
+		t.Errorf("unexpected placeholders\nwant:\n%s\ngot:\n%s", want, out)
+	}
+}
+
+func TestRestorePlaceholdersRoundTripWithBlocks(t *testing.T) {
+	in := strings.Join([]string{
+		"%typemap(in) int {",
+		"$1 = 0;",
+		"}",
+		// Allman-style brace on its own line is real code, not our dummy.
+		"%typemap(out) int",
+		"{",
+		"$result = 0;",
+		"}",
+	}, "\n")
+
+	guarded, directives := injectPlaceholders(in, "ABC123")
+	got := restorePlaceholders(guarded, "ABC123", directives)
+	if got != in {
+		t.Errorf("round-trip mismatch\nwant:\n%s\ngot:\n%s", in, got)
+	}
+}
+
+func TestRestoreKeepsCodeAfterDummyBrace(t *testing.T) {
+	// A style that keeps short blocks on one line may put the body right after
+	// the dummy brace: it must follow the restored directive.
+	got := restorePlaceholders(
+		"#pragma SWIG_ABC123_0\n  { $1 = 0; }",
+		"ABC123",
+		[]string{"%typemap(in) int {"},
+	)
+	if want := "%typemap(in) int { $1 = 0; }"; got != want {
+		t.Errorf("want %q, got %q", want, got)
+	}
+}
+
 func TestRestoreOnlyMatchesOurTag(t *testing.T) {
 	// A pragma with a different tag must be left alone.
 	const foreign = "#pragma SWIG_FFFFFF_0"
@@ -161,6 +236,70 @@ func TestFormatFileChangesAndIsIdempotent(t *testing.T) {
 	}
 	if changed2 {
 		t.Errorf("expected idempotent second run; output:\n%s", body)
+	}
+}
+
+func TestFormatFileIndentsDirectiveBlocks(t *testing.T) {
+	requireClangFormat(t)
+	dir := t.TempDir()
+	writeClangFormatConfig(t, dir)
+
+	src := strings.Join([]string{
+		"%module mylib",
+		"%typemap(in) int {",
+		"$1 = PyLong_AsLong($input);",
+		"if (PyErr_Occurred()) {",
+		"return NULL;",
+		"}",
+		"}",
+		"%extend Foo {",
+		"int bar() { return 1; }",
+		"}",
+		"%typemap(out) int",
+		"{",
+		"$result = PyLong_FromLong($1);",
+		"}",
+		"",
+	}, "\n")
+	want := strings.Join([]string{
+		"%module mylib",
+		"%typemap(in) int {",
+		"    $1 = PyLong_AsLong($input);",
+		"    if (PyErr_Occurred()) {",
+		"        return NULL;",
+		"    }",
+		"}",
+		"%extend Foo {",
+		"    int bar() { return 1; }",
+		"}",
+		"%typemap(out) int",
+		"{",
+		"    $result = PyLong_FromLong($1);",
+		"}",
+		"",
+	}, "\n")
+	path := filepath.Join(dir, "sample.i")
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// clang-format looks up .clang-format from the working directory.
+	// Not t.Chdir: go.mod still supports Go versions older than 1.24.
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(wd) })
+
+	if _, err := formatFile(path, false); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(path)
+	if string(got) != want {
+		t.Errorf("unexpected output\nwant:\n%s\ngot:\n%s", want, got)
 	}
 }
 
