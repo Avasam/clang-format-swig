@@ -206,6 +206,66 @@ func TestRestorePlaceholdersRoundTripWithBlocks(t *testing.T) {
 	}
 }
 
+func TestInitBlockRoundTrip(t *testing.T) {
+	in := strings.Join([]string{
+		"%init %{",
+		// Braces of the body itself are real code, not our dummies.
+		"{",
+		"foo();",
+		"}",
+		"%}",
+		"%init %{",
+		"%}",
+		"%{",
+		"int x;",
+		"%}",
+	}, "\n")
+
+	guarded, directives := injectPlaceholders(in, "ABC123")
+	want := strings.Join([]string{
+		"#pragma SWIG_ABC123_0",
+		"{",
+		"#pragma SWIG_ABC123_INIT_BEGIN",
+		"{",
+		"foo();",
+		"}",
+		"}",
+		"#pragma SWIG_ABC123_INIT_END",
+		"#pragma SWIG_ABC123_1",
+		"#pragma SWIG_ABC123_2",
+		"{",
+		"#pragma SWIG_ABC123_INIT_BEGIN",
+		"}",
+		"#pragma SWIG_ABC123_INIT_END",
+		"#pragma SWIG_ABC123_3",
+		"#pragma SWIG_ABC123_4",
+		"int x;",
+		"#pragma SWIG_ABC123_5",
+	}, "\n")
+	if guarded != want {
+		t.Errorf("unexpected placeholders\nwant:\n%s\ngot:\n%s", want, guarded)
+	}
+	if got := restorePlaceholders(guarded, "ABC123", directives); got != in {
+		t.Errorf("round-trip mismatch\nwant:\n%s\ngot:\n%s", in, got)
+	}
+}
+
+func TestInitBlockWithoutClosingLineIsNotPadded(t *testing.T) {
+	// A dummy "{" without its "}" would indent the rest of the file.
+	for _, in := range []string{
+		"%init %{\nfoo();",
+		"%init %{\nfoo(); %}\nint x;\n%{\n%}",
+	} {
+		guarded, directives := injectPlaceholders(in, "ABC123")
+		if strings.Contains(guarded, "INIT_BEGIN") || strings.Contains(guarded, "INIT_END") {
+			t.Errorf("unclosed block was padded:\n%s", guarded)
+		}
+		if got := restorePlaceholders(guarded, "ABC123", directives); got != in {
+			t.Errorf("round-trip mismatch\nwant:\n%s\ngot:\n%s", in, got)
+		}
+	}
+}
+
 func TestRestoreKeepsCodeAfterDummyBrace(t *testing.T) {
 	// A style that keeps short blocks on one line may put the body right after
 	// the dummy brace: it must follow the restored directive.
@@ -349,6 +409,90 @@ func TestFormatFileIndentsDirectiveBlocks(t *testing.T) {
 	got, _ := os.ReadFile(path)
 	if string(got) != want {
 		t.Errorf("unexpected output\nwant:\n%s\ngot:\n%s", want, got)
+	}
+}
+
+func TestFormatFileIndentsInitBlock(t *testing.T) {
+	requireClangFormat(t)
+
+	src := strings.Join([]string{
+		"%{",
+		"static int x;",
+		"%}",
+		"%init %{",
+		"// Comment",
+		"PyDict_SetItemString(d, \"error\", PyWinExc_ApiError);",
+		"if (PyType_Ready(&FooType) == -1) {",
+		"return NULL;",
+		"}",
+		"%}",
+		"%init %{",
+		"foo();",
+		"%}",
+		"%init %{",
+		"%}",
+		"// After",
+		"int y;",
+		"",
+	}, "\n")
+	want := strings.Join([]string{
+		"%{",
+		"static int x;",
+		"%}",
+		"%init %{",
+		"    // Comment",
+		"    PyDict_SetItemString(d, \"error\", PyWinExc_ApiError);",
+		"    if (PyType_Ready(&FooType) == -1) {",
+		"        return NULL;",
+		"    }",
+		"%}",
+		"%init %{",
+		"    foo();",
+		"%}",
+		"%init %{",
+		"%}",
+		"// After",
+		"int y;",
+		"",
+	}, "\n")
+
+	for name, extra := range map[string]string{
+		"default": "",
+		// These styles move braces around or join short blocks on one line.
+		"short blocks": "AllowShortBlocksOnASingleLine: Always\n",
+		"Allman":       "BreakBeforeBraces: Allman\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			cfg := "BasedOnStyle: LLVM\nIndentWidth: 4\nColumnLimit: 100\n" + extra
+			if err := os.WriteFile(filepath.Join(dir, ".clang-format"), []byte(cfg), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, "sample.i")
+			if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			want := want
+			if name == "Allman" {
+				want = strings.ReplaceAll(want, " == -1) {", " == -1)\n    {")
+			}
+			if _, err := formatFile(path, false); err != nil {
+				t.Fatal(err)
+			}
+			got, _ := os.ReadFile(path)
+			if string(got) != want {
+				t.Errorf("unexpected output\nwant:\n%s\ngot:\n%s", want, got)
+			}
+
+			changed, err := formatFile(path, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if changed {
+				t.Error("expected idempotent second run")
+			}
+		})
 	}
 }
 

@@ -22,6 +22,9 @@ var version = "dev"
 // of a block-opening directive (see opensBlock).
 var placeholderRe = regexp.MustCompile(`[ \t]*#pragma SWIG_([0-9A-F]+)_(\d+)(\n[ \t]*\{)?`)
 
+// Matches the line opening a literal block of module initialization code.
+var initBlockRe = regexp.MustCompile(`^[ \t]*%init[ \t]*%\{[ \t]*$`)
+
 const usage = `Usage: clang-format-swig [OPTIONS] FILE...
 
 Format SWIG (.i) files in place using clang-format. Lines starting with %
@@ -44,10 +47,29 @@ func makeTag() string {
 // opensBlock reports whether a directive line ends with a C brace that opens a
 // block closed later by a plain "}" line, such as "%typemap(in) int {" or
 // "%extend Foo {". The "%{" literal-code delimiter does not count: its content
-// is top-level code.
+// is top-level code, except for "%init %{" (see opensInitBlock).
 func opensBlock(directive string) bool {
 	trimmed := strings.TrimRight(directive, " \t")
 	return strings.HasSuffix(trimmed, "{") && !strings.HasSuffix(trimmed, "%{")
+}
+
+// opensInitBlock reports whether lines[i] is an "%init %{" line whose block is
+// closed by a "%}" line. SWIG copies the content of that block into the module
+// initialization function, so it is a function body rather than top-level code.
+func opensInitBlock(lines []string, i int) bool {
+	if !initBlockRe.MatchString(lines[i]) {
+		return false
+	}
+	for _, line := range lines[i+1:] {
+		if strings.Contains(line, "%}") {
+			return closesLiteralBlock(line)
+		}
+	}
+	return false
+}
+
+func closesLiteralBlock(line string) bool {
+	return strings.HasPrefix(strings.TrimLeft(line, " \t"), "%}")
 }
 
 // continuesDirective reports whether a directive line continues onto the next
@@ -70,10 +92,14 @@ func continuesDirective(line string) bool {
 // not C code, and clang-format would misparse the code around them.
 // A directive that opens a block also gets a dummy "{" line after its
 // placeholder, so clang-format sees a balanced block and indents its body.
+// The body of an "%init %{" block has no brace of its own at either end, so it
+// gets a dummy "{" and "}" pair. Marker pragmas next to the braces identify them
+// for removal, and keep clang-format from joining them with the body.
 func injectPlaceholders(content, tag string) (string, []string) {
 	lines := strings.Split(content, "\n")
 	out := make([]string, 0, len(lines))
 	var directives []string
+	inInitBlock := false
 
 	for i := 0; i < len(lines); i++ {
 		directive := lines[i]
@@ -81,6 +107,11 @@ func injectPlaceholders(content, tag string) (string, []string) {
 			out = append(out, directive)
 			continue
 		}
+		if inInitBlock && closesLiteralBlock(directive) {
+			out = append(out, "}", "#pragma SWIG_"+tag+"_INIT_END")
+			inInitBlock = false
+		}
+		startsInitBlock := opensInitBlock(lines, i)
 		for continuesDirective(lines[i]) && i+1 < len(lines) {
 			i++
 			directive += "\n" + lines[i]
@@ -90,6 +121,10 @@ func injectPlaceholders(content, tag string) (string, []string) {
 		if opensBlock(directive) {
 			out = append(out, "{")
 		}
+		if startsInitBlock {
+			out = append(out, "{", "#pragma SWIG_"+tag+"_INIT_BEGIN")
+			inInitBlock = true
+		}
 		directives = append(directives, directive)
 	}
 
@@ -97,6 +132,9 @@ func injectPlaceholders(content, tag string) (string, []string) {
 }
 
 func restorePlaceholders(content, tag string, directives []string) string {
+	content = regexp.MustCompile(`\n[ \t]*\{\n[ \t]*#pragma SWIG_`+tag+`_INIT_BEGIN`).ReplaceAllString(content, "")
+	content = regexp.MustCompile(`\n?[ \t]*\}\n[ \t]*#pragma SWIG_`+tag+`_INIT_END`).ReplaceAllString(content, "")
+
 	return placeholderRe.ReplaceAllStringFunc(content, func(match string) string {
 		sub := placeholderRe.FindStringSubmatch(match)
 		if sub[1] != tag {
