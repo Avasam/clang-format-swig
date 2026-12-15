@@ -203,4 +203,5 @@ jobs:
             optionalDependencies.@clang-format-swig/win32-x64="$VERSION" \
             optionalDependencies.@clang-format-swig/win32-arm64="$VERSION" \
             --prefix node
-          npm publish node --access public
+          # ./ is required: a bare "node" is read as the "node" package on the registry
+          npm publish ./node --access public
