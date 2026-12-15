@@ -113,11 +113,37 @@ func TestContinuesDirective(t *testing.T) {
 		"%module mylib":                               false,
 		// A comma inside a trailing comment does not continue the directive.
 		"%module mylib // A comment, with commas,": false,
-		// The parameters of a %name-ed declaration are C code, not directive.
+		// An open parenthesis is handled by closingParenLine instead.
 		"%name(Foo) int MyFoo(": false,
 	} {
 		if got := continuesDirective(line); got != want {
 			t.Errorf("continuesDirective(%q) = %v, want %v", line, got, want)
+		}
+	}
+}
+
+func TestDirectiveEnd(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		src  string
+		want int
+	}{
+		{"single line", "%module mylib\nint x;", 0},
+		{"balanced", "%name(Foo) int MyFoo(int a);\nint x;", 0},
+		{"comma", "%typemap(in) Foo *,\n  Bar *\n{", 1},
+		{"open parenthesis", "%name(Foo) int MyFoo(\n  int a, // First\n\n  int b\n);\nint x;", 4},
+		{"comma then closing line", "%name(Foo) int MyFoo(int a,\n  int b\n);\nint x;", 2},
+		{"nested", "%name(Foo) int MyFoo(\n  int (*cb)(int),\n  int b = (1)\n);\nint x;", 3},
+		{"comma after closing", "%typemap(in) (\n  int a\n),\n  Foo *\n{", 3},
+		{"line comment", "%native(Foo) Foo; // Done manually :-(\nint x;\nint f(int a);", 0},
+		{"block comment", "%name(Foo) int MyFoo(\n  int a /* 1)\n 2) */\n);\nint x;", 3},
+		{"literals", "%name(Foo) int MyFoo(\n  char a = ')',\n  char *b = \"\\\")\"\n);\nint x;", 3},
+		// Never closed: do not swallow what follows.
+		{"unclosed before directive", "%name(Foo) int MyFoo(\nint x;\n%{\n)", 0},
+		{"unclosed at end of file", "%name(Foo) int MyFoo(\nint x;", 0},
+	} {
+		if got := directiveEnd(strings.Split(tc.src, "\n"), 0); got != tc.want {
+			t.Errorf("%s: directiveEnd = %d, want %d", tc.name, got, tc.want)
 		}
 	}
 }
@@ -558,6 +584,45 @@ func TestFormatFileMultiLineDirective(t *testing.T) {
 	if changed {
 		got, _ = os.ReadFile(path)
 		t.Errorf("expected idempotent second run; output:\n%s", got)
+	}
+}
+
+func TestFormatFileOpenParenthesisDirective(t *testing.T) {
+	requireClangFormat(t)
+	dir := t.TempDir()
+	writeClangFormatConfig(t, dir)
+
+	// The parameters of such a declaration used to reach clang-format without
+	// the line opening the parenthesis. It left them as is, and applied their
+	// indentation to the rest of the file.
+	declaration := strings.Join([]string{
+		"%name (ReportEvent) PyObject *MyReportEvent (",
+		"     HANDLE     hEventLog,\t// @pyparm <o PyHANDLE>|EventLog||Handle (to an event log",
+		"     WORD       wType\t\t// @pyparm int|Type||win32con.EVENTLOG_* value",
+		"    );",
+	}, "\n")
+	src := declaration + "\n\n%{\nint  foo() {\nreturn 1;\n}\n%}\n// Comment\nint  x;\n"
+	// The declaration is preserved verbatim.
+	want := declaration + "\n\n%{\nint foo() { return 1; }\n%}\n// Comment\nint x;\n"
+	path := filepath.Join(dir, "sample.i")
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := formatFile(path, false); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(path)
+	if string(got) != want {
+		t.Errorf("unexpected output\nwant:\n%s\ngot:\n%s", want, got)
+	}
+
+	changed, err := formatFile(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed {
+		t.Error("expected idempotent second run")
 	}
 }
 

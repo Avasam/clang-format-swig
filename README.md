@@ -38,7 +38,13 @@ Before passing the file to `clang-format`, each `%`-prefixed line is swapped for
 | `%}`                 | `#pragma SWIG_3F9A12_2`                        |
 | `%typemap(in) int {` | `#pragma SWIG_3F9A12_3`, then a `{` line below |
 
-`#pragma` lines are preserved verbatim by clang-format and have no effect on brace depth or scope, so all surrounding C/C++ is formatted correctly. A directive that ends by opening a block (`%typemap(...) {`, `%extend Foo {`, ...) also gets a dummy `{` line after its placeholder, so clang-format sees a balanced block and indents its body. The content of `%init %{ ... %}` is indented the same way, because SWIG copies it into the module initialization function. Other `%{ ... %}` blocks hold top-level code and are not indented. A directive line ending with a comma (such as a `%typemap` type list split across lines) continues onto the next line, and all its lines share one placeholder. Afterwards the placeholders (and dummy braces) are replaced back with the original `%` lines.
+`#pragma` lines are preserved verbatim by clang-format and have no effect on brace depth or scope, so all surrounding C/C++ is formatted correctly. Afterwards the placeholders are replaced back with the original `%` lines.
+
+Some directives need more than a one-line swap:
+
+- **Blocks** (`%typemap(...) {`, `%extend Foo {`, ...): a dummy `{` line is added after the placeholder, so clang-format sees a balanced block and indents its body. It is removed afterwards.
+- **`%init %{ ... %}`**: the content is also indented, using a dummy pair of braces, because SWIG copies it into the module initialization function. Other `%{ ... %}` blocks hold top-level code and are not indented.
+- **Multi-line directives**: all the lines share one placeholder and are preserved verbatim. A directive continues onto the next line after a trailing comma (such as a `%typemap` type list), or up to the closing parenthesis if one is left open (such as a `%name(...)` declaration with one parameter per line).
 
 Your `.clang-format` config is fully respected: `clang-format-swig` is a thin wrapper, not a reimplementation. It is written in Go and compiles to a single static binary, so it can ship through any package registry without requiring a runtime or build toolchain on the target system.
 

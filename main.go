@@ -25,6 +25,9 @@ var placeholderRe = regexp.MustCompile(`[ \t]*#pragma SWIG_([0-9A-F]+)_(\d+)(\n[
 // Matches the line opening a literal block of module initialization code.
 var initBlockRe = regexp.MustCompile(`^[ \t]*%init[ \t]*%\{[ \t]*$`)
 
+// Matches the string literals, character literals and comments of C code.
+var literalOrCommentRe = regexp.MustCompile(`"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|//[^\n]*|/\*(?s:.*?)\*/`)
+
 const usage = `Usage: clang-format-swig [OPTIONS] FILE...
 
 Format SWIG (.i) files in place using clang-format. Lines starting with %
@@ -86,10 +89,60 @@ func continuesDirective(line string) bool {
 	return strings.HasSuffix(strings.TrimRight(line, " \t"), ",")
 }
 
+// closingParenLine returns the index of the line closing the parentheses left
+// open by lines[start:end+1], as in a renamed declaration:
+//
+//	%name(Foo) int MyFoo(
+//	    int a, // First parameter
+//	    int b
+//	);
+//
+// It returns end if they are balanced, or if they are still open at the next
+// directive. Parentheses in literals and comments do not count.
+func closingParenLine(lines []string, start, end int) int {
+	stop := end + 1
+	for stop < len(lines) && !isDirective(lines[stop]) {
+		stop++
+	}
+	code := literalOrCommentRe.ReplaceAllStringFunc(
+		strings.Join(lines[start:stop], "\n"),
+		func(match string) string { return strings.Repeat("\n", strings.Count(match, "\n")) },
+	)
+	depth := 0
+	for i, line := range strings.Split(code, "\n") {
+		depth += strings.Count(line, "(") - strings.Count(line, ")")
+		if start+i >= end && depth <= 0 {
+			return start + i
+		}
+	}
+	return end
+}
+
+// directiveEnd returns the index of the last line of the directive starting at
+// lines[start], continuation lines included.
+func directiveEnd(lines []string, start int) int {
+	end := start
+	for {
+		next := end
+		for continuesDirective(lines[next]) && next+1 < len(lines) {
+			next++
+		}
+		next = closingParenLine(lines, start, next)
+		if next == end {
+			return end
+		}
+		end = next
+	}
+}
+
+func isDirective(line string) bool {
+	return strings.HasPrefix(strings.TrimLeft(line, " \t"), "%")
+}
+
 // injectPlaceholders replaces every %-directive with a #pragma placeholder
 // that clang-format preserves verbatim and that has no effect on brace depth.
-// A directive spans its continuation lines (see continuesDirective): they are
-// not C code, and clang-format would misparse the code around them.
+// A directive spans its continuation lines (see directiveEnd): they are
+// not complete C code, and clang-format would misparse the code around them.
 // A directive that opens a block also gets a dummy "{" line after its
 // placeholder, so clang-format sees a balanced block and indents its body.
 // The body of an "%init %{" block has no brace of its own at either end, so it
@@ -103,7 +156,7 @@ func injectPlaceholders(content, tag string) (string, []string) {
 
 	for i := 0; i < len(lines); i++ {
 		directive := lines[i]
-		if !strings.HasPrefix(strings.TrimLeft(directive, " \t"), "%") {
+		if !isDirective(directive) {
 			out = append(out, directive)
 			continue
 		}
@@ -112,10 +165,9 @@ func injectPlaceholders(content, tag string) (string, []string) {
 			inInitBlock = false
 		}
 		startsInitBlock := opensInitBlock(lines, i)
-		for continuesDirective(lines[i]) && i+1 < len(lines) {
-			i++
-			directive += "\n" + lines[i]
-		}
+		end := directiveEnd(lines, i)
+		directive = strings.Join(lines[i:end+1], "\n")
+		i = end
 
 		out = append(out, fmt.Sprintf("#pragma SWIG_%s_%d", tag, len(directives)))
 		if opensBlock(directive) {
