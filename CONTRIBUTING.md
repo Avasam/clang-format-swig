@@ -70,6 +70,14 @@ The git tag is the single source of truth for the version number. Every distribu
 
 ### Tag and push
 
+Check the latest published version first, straight from the remote so tags missing from your clone still count:
+
+```sh
+git ls-remote --tags --refs --sort=-v:refname origin | head -1 | sed 's|.*refs/tags/||'
+```
+
+Then tag the next version and push it:
+
 ```sh
 git tag vX.X.X
 git push origin --tags
