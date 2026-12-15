@@ -35,18 +35,20 @@ clang-format-swig = "clang_format_swig.__main__:main"
 
 [dependency-groups]
 ruff = [
-  "beslogic-ruff-config",
+  "beslogic-ruff-config @ git+https://github.com/Beslogic/Beslogic-Ruff-Config",
   "ruff", # Version should come from beslogic-ruff-config and the lock file
 ]
 dev = [
-  "beslogic-ruff-config",
   "hatchling", # Must keep in sync with build-system.requires
   { include-group = "ruff" },
 ]
 
-[tool.uv.sources]
-# To update: uv lock --upgrade-package Beslogic-Ruff-Config
-beslogic-ruff-config = { git = "https://github.com/Beslogic/Beslogic-Ruff-Config" }
+[tool.uv]
+required-version = ">=0.13.4" # https://github.com/astral-sh/uv/security/advisories/GHSA-hq85-5cpj-mr62
+exclude-newer = "1 week"
+
+[tool.uv.exclude-newer-package]
+beslogic-ruff-config = false # I own it
 
 [tool.hatch.version]
 source = "vcs"

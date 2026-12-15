@@ -14,15 +14,15 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
 
-      - uses: goreleaser/goreleaser-action@v6
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: "~> v2"
           args: release --clean
@@ -36,12 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: goreleaser
     steps:
-      - uses: actions/checkout@v6
-
-      # TODO: Check if this is even needed on GitHub actions
-      # - uses: actions/setup-dotnet@v4
-      #   with:
-      #     dotnet-version: "8.0.x"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Download all platform binaries
         env:
@@ -103,12 +98,12 @@ jobs:
             wheel_platform_tag: win_arm64
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # hatch-vcs reads the version from the tag, so we need full git history.
           fetch-depth: 0
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Download binary
         env:
@@ -129,7 +124,7 @@ jobs:
           WHEEL_PLATFORM_TAG: ${{ matrix.wheel_platform_tag }}
         run: |
           cp LICENSE python/LICENSE
-          uv build python/ --wheel
+          uv build --directory python --wheel
 
       - name: Publish to PyPI
         run: uv publish python/dist/* --trusted-publishing automatic
@@ -143,9 +138,9 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "lts/*"
           registry-url: "https://registry.npmjs.org"
