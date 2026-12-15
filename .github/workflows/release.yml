@@ -31,10 +31,12 @@ jobs:
 
   publish-nuget:
     environment:
-      name: deployment # Env used for NUGET_API_KEY
+      name: deployment # Env used for trusted publishing
       deployment: false
     runs-on: ubuntu-latest
     needs: goreleaser
+    permissions:
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -66,10 +68,17 @@ jobs:
           VERSION=${{ github.ref_name }}
           dotnet pack dotnet/ -c Release -o nupkg -p:Version=${VERSION#v}
 
+      # Trades the GitHub OIDC token for a short-lived API key
+      - name: NuGet login
+        id: nuget-login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: Avasam # nuget.org username of the package owner
+
       - name: Push to NuGet.org
         run: |
           dotnet nuget push nupkg/*.nupkg \
-            --api-key ${{ secrets.NUGET_API_KEY }} \
+            --api-key ${{ steps.nuget-login.outputs.NUGET_API_KEY }} \
             --source https://api.nuget.org/v3/index.json
 
   publish-pypi:
@@ -124,6 +133,7 @@ jobs:
           WHEEL_PLATFORM_TAG: ${{ matrix.wheel_platform_tag }}
         run: |
           cp LICENSE python/LICENSE
+          cp README.md python/README.md
           uv build --directory python --wheel
 
       - name: Publish to PyPI

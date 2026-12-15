@@ -11,7 +11,8 @@ name = "clang-format-swig"
 # (mirrors how goreleaser injects the Go binary's version via -ldflags)
 dynamic = ["version"]
 description = "clang-format wrapper for SWIG .i files"
-readme = "../README.md"
+# Copied from the repo root by release.yml: hatchling >= 1.33 refuses a readme outside the project
+readme = "README.md"
 license-files = ["LICENSE"]
 license = "MIT"
 requires-python = ">=3.7" # Oldest Python 3 version supported by hatchling
