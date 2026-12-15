@@ -283,17 +283,6 @@ func TestFormatFileIndentsDirectiveBlocks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// clang-format looks up .clang-format from the working directory.
-	// Not t.Chdir: go.mod still supports Go versions older than 1.24.
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(dir); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chdir(wd) })
-
 	if _, err := formatFile(path, false); err != nil {
 		t.Fatal(err)
 	}

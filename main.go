@@ -110,8 +110,10 @@ func formatFile(path string, check bool) (bool, error) {
 	tag := makeTag()
 	guarded, directives := injectPlaceholders(content, tag)
 
-	stem := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-	cmd := exec.Command("clang-format", "--assume-filename="+stem+".cpp", "-")
+	// Keep the directory: clang-format searches for .clang-format starting
+	// from the assumed file's location, not from the working directory.
+	assumed := strings.TrimSuffix(path, filepath.Ext(path)) + ".cpp"
+	cmd := exec.Command("clang-format", "--assume-filename="+assumed, "-")
 	cmd.Stdin = strings.NewReader(guarded)
 
 	var stdout, stderr bytes.Buffer
