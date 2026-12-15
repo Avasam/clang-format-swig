@@ -102,6 +102,66 @@ func TestOpensBlock(t *testing.T) {
 	}
 }
 
+func TestContinuesDirective(t *testing.T) {
+	for line, want := range map[string]bool{
+		"%typemap(python,freearg) Foo *INPUT,":        true,
+		"                         Foo *INPUT_NULLOK,": true,
+		"\t\t\tFoo *INPUT,  ":                         true,
+		"%typemap(in) Foo *, // comment":              true,
+		"                         Foo *INPUT_NULLOK":  false,
+		"%typemap(in) int {":                          false,
+		"%module mylib":                               false,
+		// A comma inside a trailing comment does not continue the directive.
+		"%module mylib // A comment, with commas,": false,
+		// The parameters of a %name-ed declaration are C code, not directive.
+		"%name(Foo) int MyFoo(": false,
+	} {
+		if got := continuesDirective(line); got != want {
+			t.Errorf("continuesDirective(%q) = %v, want %v", line, got, want)
+		}
+	}
+}
+
+func TestInjectPlaceholdersMultiLineDirective(t *testing.T) {
+	in := strings.Join([]string{
+		"%typemap(python,freearg) Foo *INPUT,",
+		"                         Foo *INPUT_NULLOK",
+		"{",
+		"if ($source) $source->Release();",
+		"}",
+		"%typemap(in) Bar *,",
+		"             Baz * {",
+		"$1 = 0;",
+		"}",
+	}, "\n")
+
+	out, directives := injectPlaceholders(in, "ABC123")
+	want := strings.Join([]string{
+		"#pragma SWIG_ABC123_0",
+		"{",
+		"if ($source) $source->Release();",
+		"}",
+		"#pragma SWIG_ABC123_1",
+		"{",
+		"$1 = 0;",
+		"}",
+	}, "\n")
+	if out != want {
+		t.Errorf("unexpected placeholders\nwant:\n%s\ngot:\n%s", want, out)
+	}
+	wantDirectives := []string{
+		"%typemap(python,freearg) Foo *INPUT,\n                         Foo *INPUT_NULLOK",
+		"%typemap(in) Bar *,\n             Baz * {",
+	}
+	if strings.Join(directives, "|") != strings.Join(wantDirectives, "|") {
+		t.Errorf("unexpected directives\nwant: %q\ngot:  %q", wantDirectives, directives)
+	}
+
+	if got := restorePlaceholders(out, "ABC123", directives); got != in {
+		t.Errorf("round-trip mismatch\nwant:\n%s\ngot:\n%s", in, got)
+	}
+}
+
 func TestInjectPlaceholdersAddsDummyBrace(t *testing.T) {
 	in := strings.Join([]string{
 		"%typemap(in) int {",
@@ -289,6 +349,71 @@ func TestFormatFileIndentsDirectiveBlocks(t *testing.T) {
 	got, _ := os.ReadFile(path)
 	if string(got) != want {
 		t.Errorf("unexpected output\nwant:\n%s\ngot:\n%s", want, got)
+	}
+}
+
+func TestFormatFileMultiLineDirective(t *testing.T) {
+	requireClangFormat(t)
+	dir := t.TempDir()
+	writeClangFormatConfig(t, dir)
+
+	// Continuation lines of a multi-line directive used to reach clang-format
+	// as C code. It then parsed the block before them as a braced list and
+	// collapsed it onto the directive line, one more block on every run.
+	src := strings.Join([]string{
+		"%typemap(python,argout) Foo **OUTPUT {",
+		"MAKE_OUTPUT_INTERFACE($source, $target, IID_Foo)",
+		"}",
+		"%typemap(python,argout) Bar **OUTPUT {",
+		"MAKE_OUTPUT_INTERFACE($source, $target, IID_Bar)",
+		"}",
+		"",
+		"%typemap(python,freearg) Foo *INPUT,",
+		"                         Foo *INPUT_NULLOK,",
+		"\t\t\t Bar *INPUT",
+		"{",
+		"if ($source) $source->Release();",
+		"}",
+		"",
+	}, "\n")
+	want := strings.Join([]string{
+		"%typemap(python,argout) Foo **OUTPUT {",
+		"    MAKE_OUTPUT_INTERFACE($source, $target, IID_Foo)",
+		"}",
+		"%typemap(python,argout) Bar **OUTPUT {",
+		"    MAKE_OUTPUT_INTERFACE($source, $target, IID_Bar)",
+		"}",
+		"",
+		// The directive, continuation lines included, is preserved verbatim.
+		"%typemap(python,freearg) Foo *INPUT,",
+		"                         Foo *INPUT_NULLOK,",
+		"\t\t\t Bar *INPUT",
+		"{",
+		"    if ($source)",
+		"        $source->Release();",
+		"}",
+		"",
+	}, "\n")
+	path := filepath.Join(dir, "sample.i")
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := formatFile(path, false); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(path)
+	if string(got) != want {
+		t.Errorf("unexpected output\nwant:\n%s\ngot:\n%s", want, got)
+	}
+
+	changed, err := formatFile(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed {
+		got, _ = os.ReadFile(path)
+		t.Errorf("expected idempotent second run; output:\n%s", got)
 	}
 }
 

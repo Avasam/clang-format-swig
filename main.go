@@ -50,25 +50,50 @@ func opensBlock(directive string) bool {
 	return strings.HasSuffix(trimmed, "{") && !strings.HasSuffix(trimmed, "%{")
 }
 
-// injectPlaceholders replaces every %-directive line with a #pragma placeholder
+// continuesDirective reports whether a directive line continues onto the next
+// line, as in a type list split across lines:
+//
+//	%typemap(python,freearg) Foo *INPUT,
+//	                         Foo *INPUT_NULLOK
+//
+// A comma in a trailing "//" comment does not count.
+func continuesDirective(line string) bool {
+	if i := strings.Index(line, "//"); i >= 0 {
+		line = line[:i]
+	}
+	return strings.HasSuffix(strings.TrimRight(line, " \t"), ",")
+}
+
+// injectPlaceholders replaces every %-directive with a #pragma placeholder
 // that clang-format preserves verbatim and that has no effect on brace depth.
+// A directive spans its continuation lines (see continuesDirective): they are
+// not C code, and clang-format would misparse the code around them.
 // A directive that opens a block also gets a dummy "{" line after its
 // placeholder, so clang-format sees a balanced block and indents its body.
 func injectPlaceholders(content, tag string) (string, []string) {
 	lines := strings.Split(content, "\n")
+	out := make([]string, 0, len(lines))
 	var directives []string
 
-	for i, line := range lines {
-		if strings.HasPrefix(strings.TrimLeft(line, " \t"), "%") {
-			lines[i] = fmt.Sprintf("#pragma SWIG_%s_%d", tag, len(directives))
-			if opensBlock(line) {
-				lines[i] += "\n{"
-			}
-			directives = append(directives, line)
+	for i := 0; i < len(lines); i++ {
+		directive := lines[i]
+		if !strings.HasPrefix(strings.TrimLeft(directive, " \t"), "%") {
+			out = append(out, directive)
+			continue
 		}
+		for continuesDirective(lines[i]) && i+1 < len(lines) {
+			i++
+			directive += "\n" + lines[i]
+		}
+
+		out = append(out, fmt.Sprintf("#pragma SWIG_%s_%d", tag, len(directives)))
+		if opensBlock(directive) {
+			out = append(out, "{")
+		}
+		directives = append(directives, directive)
 	}
 
-	return strings.Join(lines, "\n"), directives
+	return strings.Join(out, "\n"), directives
 }
 
 func restorePlaceholders(content, tag string, directives []string) string {
