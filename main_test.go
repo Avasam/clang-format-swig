@@ -141,6 +141,16 @@ func TestDirectiveEnd(t *testing.T) {
 		// Never closed: do not swallow what follows.
 		{"unclosed before directive", "%name(Foo) int MyFoo(\nint x;\n%{\n)", 0},
 		{"unclosed at end of file", "%name(Foo) int MyFoo(\nint x;", 0},
+		// Literal %text blocks.
+		{"text block", "%text %{\nhello\n%}\nint x;", 2},
+		{"text block indented closer", "  %text %{\n  hello\n  %} // end\nint x;", 2},
+		{"text block opener with content", "%text %{ hello\nworld\n%}\nint x;", 2},
+		{"text block single line", "%text %{ hello %}\nint x;\n%{\n%}", 0},
+		{"text block unclosed", "%text %{\nhello\nint x;", 0},
+		{"text block unclosed with comma", "%text %{ hello,\nint x;", 0},
+		{"text block unclosed with paren", "%text %{ hello (\nworld\n);", 0},
+		{"text block inline close before later block", "%text %{\nhello %}\nint x;\n%{\n%}", 0},
+		{"text prefix other directive", "%text_extra %{\nhello\n%}", 0},
 	} {
 		if got := directiveEnd(strings.Split(tc.src, "\n"), 0); got != tc.want {
 			t.Errorf("%s: directiveEnd = %d, want %d", tc.name, got, tc.want)
@@ -289,6 +299,42 @@ func TestInitBlockWithoutClosingLineIsNotPadded(t *testing.T) {
 		if got := restorePlaceholders(guarded, "ABC123", directives); got != in {
 			t.Errorf("round-trip mismatch\nwant:\n%s\ngot:\n%s", in, got)
 		}
+	}
+}
+
+func TestTextBlockRoundTrip(t *testing.T) {
+	textBlock := strings.Join([]string{
+		"%text %{",
+		"Print each item from the Tcl list:",
+		"",
+		"     foreach item $items { puts $item }",
+		"%include \"not_a_separate_directive.i\"",
+		"%}",
+	}, "\n")
+	in := strings.Join([]string{
+		"int  before(int a,int b);",
+		textBlock,
+		"%{",
+		"int  after(int c,int d);",
+		"%}",
+	}, "\n")
+
+	guarded, directives := injectPlaceholders(in, "ABC123")
+	want := strings.Join([]string{
+		"int  before(int a,int b);",
+		"#pragma SWIG_ABC123_0",
+		"#pragma SWIG_ABC123_1",
+		"int  after(int c,int d);",
+		"#pragma SWIG_ABC123_2",
+	}, "\n")
+	if guarded != want {
+		t.Errorf("unexpected placeholders\nwant:\n%s\ngot:\n%s", want, guarded)
+	}
+	if len(directives) != 3 || directives[0] != textBlock {
+		t.Errorf("unexpected directives: %q", directives)
+	}
+	if got := restorePlaceholders(guarded, "ABC123", directives); got != in {
+		t.Errorf("round-trip mismatch\nwant:\n%s\ngot:\n%s", in, got)
 	}
 }
 
@@ -618,6 +664,57 @@ func TestFormatFileOpenParenthesisDirective(t *testing.T) {
 	}
 
 	changed, err := formatFile(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed {
+		t.Error("expected idempotent second run")
+	}
+}
+
+func TestFormatFilePreservesTextBlock(t *testing.T) {
+	requireClangFormat(t)
+	dir := t.TempDir()
+	writeClangFormatConfig(t, dir)
+
+	textBlock := strings.Join([]string{
+		"%text %{",
+		"Print each item from the Tcl list:",
+		"",
+		"    set index 0",
+		"    foreach item $items {",
+		"        puts [format {%d: %s} $index $item]",
+		"        incr index",
+		"    }",
+		"%}",
+	}, "\n")
+	src := "int  before(int   a,int b){return a+b;}\n\n" +
+		textBlock +
+		"\n\nint  after(int   c,int d){return c*d;}\n"
+	want := "int before(int a, int b) { return a + b; }\n\n" +
+		textBlock +
+		"\n\nint after(int c, int d) { return c * d; }\n"
+	path := filepath.Join(dir, "sample.i")
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	changed, err := formatFile(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !changed {
+		t.Fatal("expected first run to report a change")
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != want {
+		t.Errorf("unexpected output\nwant:\n%s\ngot:\n%s", want, got)
+	}
+
+	changed, err = formatFile(path, false)
 	if err != nil {
 		t.Fatal(err)
 	}
