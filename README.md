@@ -44,6 +44,7 @@ Some directives need more than a one-line swap:
 
 - **Blocks** (`%typemap(...) {`, `%extend Foo {`, ...): a dummy `{` line is added after the placeholder, so clang-format sees a balanced block and indents its body. It is removed afterwards.
 - **`%init %{ ... %}`**: the content is also indented, using a dummy pair of braces, because SWIG copies it into the module initialization function. Other `%{ ... %}` blocks hold top-level code and are not indented.
+- **`%text %{ ... %}`**: the entire block shares one placeholder and is preserved verbatim, so documentation text is not clang-formatted.
 - **Multi-line directives**: all the lines share one placeholder and are preserved verbatim. A directive continues onto the next line after a trailing comma (such as a `%typemap` type list), or up to the closing parenthesis if one is left open (such as a `%name(...)` declaration with one parameter per line).
 
 Your `.clang-format` config is fully respected: `clang-format-swig` is a thin wrapper, not a reimplementation. It is written in Go and compiles to a single static binary, so it can ship through any package registry without requiring a runtime or build toolchain on the target system.

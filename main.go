@@ -25,6 +25,9 @@ var placeholderRe = regexp.MustCompile(`[ \t]*#pragma SWIG_([0-9A-F]+)_(\d+)(\n[
 // Matches the line opening a literal block of module initialization code.
 var initBlockRe = regexp.MustCompile(`^[ \t]*%init[ \t]*%\{[ \t]*$`)
 
+// Matches the line opening a literal block of documentation text.
+var textBlockRe = regexp.MustCompile(`^[ \t]*%text[ \t]*%\{`)
+
 // Matches the string literals, character literals and comments of C code.
 var literalOrCommentRe = regexp.MustCompile(`"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|//[^\n]*|/\*(?s:.*?)\*/`)
 
@@ -56,19 +59,26 @@ func opensBlock(directive string) bool {
 	return strings.HasSuffix(trimmed, "{") && !strings.HasSuffix(trimmed, "%{")
 }
 
+// literalBlockCloseLine returns the index of the "%}" line closing a literal
+// block opened at lines[start], or -1 if none is found or if "%}" appears
+// first on a content line instead of starting its own line.
+func literalBlockCloseLine(lines []string, start int) int {
+	for i := start + 1; i < len(lines); i++ {
+		if strings.Contains(lines[i], "%}") {
+			if closesLiteralBlock(lines[i]) {
+				return i
+			}
+			return -1
+		}
+	}
+	return -1
+}
+
 // opensInitBlock reports whether lines[i] is an "%init %{" line whose block is
 // closed by a "%}" line. SWIG copies the content of that block into the module
 // initialization function, so it is a function body rather than top-level code.
 func opensInitBlock(lines []string, i int) bool {
-	if !initBlockRe.MatchString(lines[i]) {
-		return false
-	}
-	for _, line := range lines[i+1:] {
-		if strings.Contains(line, "%}") {
-			return closesLiteralBlock(line)
-		}
-	}
-	return false
+	return initBlockRe.MatchString(lines[i]) && literalBlockCloseLine(lines, i) != -1
 }
 
 func closesLiteralBlock(line string) bool {
@@ -119,8 +129,17 @@ func closingParenLine(lines []string, start, end int) int {
 }
 
 // directiveEnd returns the index of the last line of the directive starting at
-// lines[start], continuation lines included.
+// lines[start], continuation lines and "%text %{ ... %}" blocks included.
 func directiveEnd(lines []string, start int) int {
+	if loc := textBlockRe.FindStringIndex(lines[start]); loc != nil {
+		if strings.Contains(lines[start][loc[1]:], "%}") {
+			return start
+		}
+		if end := literalBlockCloseLine(lines, start); end != -1 {
+			return end
+		}
+		return start
+	}
 	end := start
 	for {
 		next := end
